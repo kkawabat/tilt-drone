@@ -4,6 +4,7 @@
 
 import * as THREE from 'three';
 import { COURSE, Ring } from './course';
+import { Bullet } from './combat';
 import { DroneState } from './sim';
 import { terrainHeight, WATER_LEVEL, WORLD_SIZE } from './terrain';
 
@@ -11,6 +12,7 @@ const SKY = new THREE.Color('#9fc6e6');
 const RING_NEXT = new THREE.Color('#ffb547');
 const RING_LATER = new THREE.Color('#ffffff');
 const RING_DONE = new THREE.Color('#4fd1c5');
+const WHITE = new THREE.Color('#ffffff');
 
 /** Mulberry32: a tiny seeded PRNG so trees land in the same places every load. */
 function seeded(seed: number): () => number {
@@ -181,7 +183,10 @@ export class DroneModel {
     this.body.rotation.set(-drone.pitch, 0, -drone.bank, 'YXZ');
     this.spin += dt * (6 + drone.rotor * 50);
     this.rotors.forEach((r, i) => (r.rotation.y = i % 2 ? this.spin : -this.spin));
-    this.root.visible = drone.crashTimer <= 0 || Math.floor(drone.crashTimer * 8) % 2 === 0;
+    // Blink fast while down, slowly while the respawn shield is up.
+    this.root.visible = drone.crashTimer > 0
+      ? Math.floor(drone.crashTimer * 8) % 2 === 0
+      : drone.shield <= 0 || Math.floor(drone.shield * 4) % 2 === 0;
   }
 }
 
@@ -208,16 +213,97 @@ class RingMarker {
   }
 }
 
+/** Where one player's view sits on the canvas, in CSS pixels from the top left. */
+export interface ViewRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * Split the screen for `n` views: one is full screen, two sit side by side,
+ * three or four share a 2×2 grid (the spare quarter with three players shows
+ * the course from above).
+ */
+export function splitScreen(n: number, width: number, height: number): ViewRect[] {
+  if (n <= 1) return [{ x: 0, y: 0, w: width, h: height }];
+  if (n === 2) {
+    const w = Math.floor(width / 2);
+    return [{ x: 0, y: 0, w, h: height }, { x: w, y: 0, w: width - w, h: height }];
+  }
+  const w = Math.floor(width / 2);
+  const h = Math.floor(height / 2);
+  return [
+    { x: 0, y: 0, w, h },
+    { x: w, y: 0, w: width - w, h },
+    { x: 0, y: h, w, h: height - h },
+    { x: w, y: h, w: width - w, h: height - h },
+  ];
+}
+
+const MAX_BULLETS = 256;
+
+/** A chase camera that eases after one drone. */
+class ChaseCam {
+  readonly camera = new THREE.PerspectiveCamera(65, 1, 0.1, 1400);
+  private readonly pos = new THREE.Vector3();
+  private readonly look = new THREE.Vector3();
+  private fresh = true;
+
+  follow(d: DroneState, dt: number): void {
+    const back = 11;
+    const up = 4.5;
+    const desired = new THREE.Vector3(d.x + Math.sin(d.yaw) * back, d.y + up, d.z + Math.cos(d.yaw) * back);
+    const ground = terrainHeight(desired.x, desired.z) + 1.5;
+    desired.y = Math.max(desired.y, ground, WATER_LEVEL + 1.5);
+    const target = new THREE.Vector3(d.x, d.y + 1, d.z);
+    if (this.fresh) {
+      this.pos.copy(desired);
+      this.look.copy(target);
+      this.fresh = false;
+    }
+    this.pos.lerp(desired, 1 - Math.exp(-4 * dt));
+    this.look.lerp(target, 1 - Math.exp(-10 * dt));
+    this.camera.position.copy(this.pos);
+    this.camera.lookAt(this.look);
+  }
+}
+
+/** A round dot in a player's colour that floats over their drone and stays the same size on screen. */
+function playerMarker(colour: string): THREE.Sprite {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  g.beginPath();
+  g.moveTo(32, 58);
+  g.lineTo(12, 26);
+  g.arc(32, 24, 20, Math.PI * 0.85, Math.PI * 0.15);
+  g.closePath();
+  g.fillStyle = colour;
+  g.fill();
+  g.lineWidth = 5;
+  g.strokeStyle = '#0d1420';
+  g.stroke();
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: new THREE.CanvasTexture(c), depthTest: false, transparent: true, sizeAttenuation: false,
+  }));
+  sprite.scale.set(0.035, 0.035, 1);
+  sprite.renderOrder = 10;
+  return sprite;
+}
+
 export class SkyScene {
   readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
-  private readonly camera = new THREE.PerspectiveCamera(65, 1, 0.1, 1400);
   private readonly sun = new THREE.DirectionalLight('#fff4e0', 1.6);
   private readonly models = new Map<string, DroneModel>();
+  private readonly markers = new Map<string, THREE.Sprite>();
+  private readonly cams = new Map<string, ChaseCam>();
+  private readonly overview = new THREE.PerspectiveCamera(55, 1, 1, 1400);
   private readonly rings: RingMarker[];
   private readonly arrow: THREE.Mesh;
-  private readonly camPos = new THREE.Vector3(0, 6, 14);
-  private readonly camLook = new THREE.Vector3();
+  private readonly bulletMesh: THREE.InstancedMesh;
   private time = 0;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
@@ -257,71 +343,146 @@ export class SkyScene {
       new THREE.MeshBasicMaterial({ color: '#ffb547', side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
     );
     this.scene.add(this.arrow);
+
+    // Bullets: short glowing streaks, one instance each, tinted by shooter.
+    const streak = new THREE.BoxGeometry(0.22, 0.22, 2.4);
+    this.bulletMesh = new THREE.InstancedMesh(streak, new THREE.MeshBasicMaterial({ color: '#ffffff' }), MAX_BULLETS);
+    this.bulletMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_BULLETS * 3), 3);
+    this.bulletMesh.count = 0;
+    this.bulletMesh.frustumCulled = false;
+    this.scene.add(this.bulletMesh);
+
+    this.overview.position.set(10, 210, 190);
+    this.overview.lookAt(20, 0, -10);
   }
 
-  resize(): void {
+  private resize(): { w: number; h: number } {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
     if (this.canvas.width !== Math.floor(w * this.renderer.getPixelRatio())
       || this.canvas.height !== Math.floor(h * this.renderer.getPixelRatio())) {
       this.renderer.setSize(w, h, false);
-      this.camera.aspect = w / Math.max(1, h);
-      this.camera.updateProjectionMatrix();
     }
+    return { w, h };
   }
 
-  private modelFor(id: string, index: number): DroneModel {
+  /** The views the next render will draw, for laying out HTML over them. */
+  layout(viewCount: number): ViewRect[] {
+    return splitScreen(viewCount, this.canvas.clientWidth, this.canvas.clientHeight);
+  }
+
+  private modelFor(id: string, colour: string): DroneModel {
     let model = this.models.get(id);
     if (!model) {
-      const palette = ['#e8eef5', '#ffb547', '#ff7aa2', '#7aa8ff'];
-      model = new DroneModel(palette[index % palette.length]);
+      model = new DroneModel(colour);
       this.models.set(id, model);
       this.scene.add(model.root);
+      const marker = playerMarker(colour);
+      this.markers.set(id, marker);
+      this.scene.add(marker);
     }
     return model;
   }
 
-  /** Draw one frame, following `followId` with the chase camera. */
-  render(drones: Map<string, DroneState>, followId: string | null, dt: number): void {
-    this.time += dt;
-    this.resize();
-
-    let i = 0;
-    for (const [id, drone] of drones) this.modelFor(id, i++).update(drone, dt);
-    for (const [id, model] of this.models) {
-      if (!drones.has(id)) {
-        this.scene.remove(model.root);
-        this.models.delete(id);
-      }
+  private drawBullets(bullets: Bullet[], colourOf: (id: string) => string): void {
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const one = new THREE.Vector3(1, 1, 1);
+    const p = new THREE.Vector3();
+    const dir = new THREE.Vector3();
+    const forward = new THREE.Vector3(0, 0, 1);
+    const c = new THREE.Color();
+    const n = Math.min(bullets.length, MAX_BULLETS);
+    for (let i = 0; i < n; i++) {
+      const b = bullets[i];
+      dir.set(b.vx, b.vy, b.vz).normalize();
+      q.setFromUnitVectors(forward, dir);
+      m.compose(p.set(b.x, b.y, b.z), q, one);
+      this.bulletMesh.setMatrixAt(i, m);
+      // Lighten the shooter's colour so streaks read against the sky.
+      this.bulletMesh.setColorAt(i, c.set(colourOf(b.owner)).lerp(WHITE, 0.35));
     }
-
-    const target = followId ? drones.get(followId) : undefined;
-    if (target) {
-      const next = target.nextRing;
-      this.rings.forEach((r, idx) => {
-        const done = target.lapTime !== null && idx < next && target.ringsThisLap > 0;
-        r.setState(idx === next ? 'next' : done ? 'done' : 'later', this.time);
-      });
-      this.followCamera(target, dt);
-      this.pointArrow(target);
-      // Keep the shadow box centred on the action.
-      this.sun.position.set(target.x + 60, target.y + 120, target.z + 40);
-      this.sun.target.position.set(target.x, target.y, target.z);
-    }
-    this.renderer.render(this.scene, this.camera);
+    this.bulletMesh.count = n;
+    this.bulletMesh.instanceMatrix.needsUpdate = true;
+    if (this.bulletMesh.instanceColor) this.bulletMesh.instanceColor.needsUpdate = true;
   }
 
-  private followCamera(d: DroneState, dt: number): void {
-    const back = 11;
-    const up = 4.5;
-    const desired = new THREE.Vector3(d.x + Math.sin(d.yaw) * back, d.y + up, d.z + Math.cos(d.yaw) * back);
-    const ground = terrainHeight(desired.x, desired.z) + 1.5;
-    desired.y = Math.max(desired.y, ground, WATER_LEVEL + 1.5);
-    const k = 1 - Math.exp(-4 * dt);
-    this.camPos.lerp(desired, k);
-    this.camLook.lerp(new THREE.Vector3(d.x, d.y + 1, d.z), 1 - Math.exp(-10 * dt));
-    this.camera.position.copy(this.camPos);
-    this.camera.lookAt(this.camLook);
+  /**
+   * Draw one frame: one chase view per id in `views` (split screen), or a
+   * single view when there is one. `colourOf` gives each drone its player colour.
+   */
+  render(
+    drones: Map<string, DroneState>,
+    views: string[],
+    bullets: Bullet[],
+    colourOf: (id: string) => string,
+    dt: number
+  ): void {
+    this.time += dt;
+    const { w, h } = this.resize();
+
+    for (const [id, drone] of drones) {
+      this.modelFor(id, colourOf(id)).update(drone, dt);
+      const marker = this.markers.get(id)!;
+      marker.position.set(drone.x, drone.y + 2.6, drone.z);
+    }
+    for (const [id, model] of this.models) {
+      if (!drones.has(id)) {
+        this.scene.remove(model.root, this.markers.get(id)!);
+        this.models.delete(id);
+        this.markers.delete(id);
+        this.cams.delete(id);
+      }
+    }
+    this.drawBullets(bullets, colourOf);
+
+    const rects = splitScreen(views.length, w, h);
+    const split = rects.length > 1;
+    this.renderer.setScissorTest(split);
+    rects.forEach((rect, i) => {
+      const id = views[i];
+      const target = id ? drones.get(id) : undefined;
+      // Three.js viewports count from the bottom left.
+      const y = h - rect.y - rect.h;
+      this.renderer.setViewport(rect.x, y, rect.w, rect.h);
+      this.renderer.setScissor(rect.x, y, rect.w, rect.h);
+      if (target && id) this.renderChase(id, target, drones, rect, dt);
+      else this.renderOverview(rect);
+    });
+    this.renderer.setScissorTest(false);
+  }
+
+  private renderChase(id: string, target: DroneState, drones: Map<string, DroneState>, rect: ViewRect, dt: number): void {
+    let cam = this.cams.get(id);
+    if (!cam) {
+      cam = new ChaseCam();
+      this.cams.set(id, cam);
+    }
+    cam.camera.aspect = rect.w / Math.max(1, rect.h);
+    cam.camera.updateProjectionMatrix();
+    cam.follow(target, dt);
+
+    const next = target.nextRing;
+    this.rings.forEach((r, idx) => {
+      const done = target.lapTime !== null && idx < next && target.ringsThisLap > 0;
+      r.setState(idx === next ? 'next' : done ? 'done' : 'later', this.time);
+    });
+    this.pointArrow(target);
+    // Your own marker would sit on top of your drone; only show the others'.
+    for (const [mid, marker] of this.markers) marker.visible = mid !== id && drones.size > 1;
+    // Keep the shadow box centred on the action.
+    this.sun.position.set(target.x + 60, target.y + 120, target.z + 40);
+    this.sun.target.position.set(target.x, target.y, target.z);
+    this.renderer.render(this.scene, cam.camera);
+  }
+
+  private renderOverview(rect: ViewRect): void {
+    this.overview.aspect = rect.w / Math.max(1, rect.h);
+    this.overview.updateProjectionMatrix();
+    this.arrow.visible = false;
+    this.rings.forEach((r) => r.setState('later', this.time));
+    for (const marker of this.markers.values()) marker.visible = true;
+    this.renderer.render(this.scene, this.overview);
   }
 
   private pointArrow(d: DroneState): void {

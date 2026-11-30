@@ -31,6 +31,8 @@ export const TUNING = {
   /** Speed into the ground (along its normal) that counts as a crash, m/s. */
   crashSpeed: 5.5,
   respawnSeconds: 1.5,
+  /** Seconds a respawned drone can't be shot, so nobody gets camped. */
+  spawnShield: 2.5,
 };
 
 export interface DroneState {
@@ -54,6 +56,8 @@ export interface DroneState {
   bestLap: number | null;
   /** > 0 while showing a crash, counting down to respawn. */
   crashTimer: number;
+  /** > 0 while the drone can't be shot (just respawned). */
+  shield: number;
   grounded: boolean;
 }
 
@@ -83,6 +87,7 @@ export function createDrone(spawn: SpawnPoint = START): DroneState {
     lapTime: null,
     bestLap: null,
     crashTimer: 0,
+    shield: 0,
     grounded: true,
   };
 }
@@ -120,15 +125,23 @@ export interface StepEvents {
 /** Advance one drone by dt seconds. Mutates and returns what happened. */
 export function stepDrone(drone: DroneState, input: StickInput, dt: number, course: Ring[] = COURSE): StepEvents {
   const events: StepEvents = {};
+  if (drone.shield > 0) drone.shield = Math.max(0, drone.shield - dt);
 
   if (drone.crashTimer > 0) {
     drone.crashTimer -= dt;
     drone.rotor = Math.max(0, drone.rotor - dt);
+    // A drone knocked out mid-air drops to the ground while it blinks.
+    const rest = floorHeight(drone.x, drone.z) + TUNING.clearance;
+    if (drone.y > rest) {
+      drone.vy -= 20 * dt;
+      drone.y = Math.max(rest, drone.y + drone.vy * dt);
+    }
     if (drone.crashTimer <= 0) {
       const spawn = respawnPoint(drone, course);
       Object.assign(drone, {
         x: spawn.x, y: spawn.y, z: spawn.z, yaw: spawn.yaw,
         vx: 0, vy: 0, vz: 0, bank: 0, pitch: 0, crashTimer: 0, grounded: false,
+        shield: TUNING.spawnShield,
       });
     }
     return events;

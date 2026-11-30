@@ -32,6 +32,7 @@
 
   <section id="flyView" class="fly" hidden>
     <div class="fly-top">
+      <div class="fly-me"><span class="me-swatch"></span><span id="meName"></span></div>
       <div id="flyHud" class="fly-hud">Rings 0 / 12</div>
       <button id="levelBtn" type="button" class="ghost small">Level</button>
     </div>
@@ -45,7 +46,8 @@
         <button id="downBtn" type="button" class="throttle-btn">▼<span>Down</span></button>
       </div>
     </div>
-    <p id="flyHint" class="muted fly-hint">Tilt to steer. Hold Up to take off.</p>
+    <p id="flyHint" class="muted fly-hint">Tilt to steer. Hold Up to take off. Tap anywhere to fire.</p>
+    <div id="fireFlash" class="fire-flash"></div>
   </section>
 
   <div id="pilotMessage" class="pilot-message" hidden></div>
