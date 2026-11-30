@@ -1,0 +1,3 @@
+[submodule "vendor/gamework"]
+	path = vendor/gamework
+	url = https://github.com/kkawabat/gamework

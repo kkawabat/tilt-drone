@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0d1420">
+  <title>Tilt Drone · Controller</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🛸</text></svg>">
+  <link rel="stylesheet" href="./src/styles.css">
+</head>
+<body class="pilot">
+  <section id="joinView" class="pilot-panel" hidden>
+    <h1>Tilt Drone</h1>
+    <p class="lede">Enter the code shown on the big screen.</p>
+    <form id="joinForm" class="join-form">
+      <input id="codeInput" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="8" placeholder="CODE" aria-label="Room code">
+      <button type="submit">Join</button>
+    </form>
+  </section>
+
+  <section id="connectView" class="pilot-panel" hidden>
+    <h1>Tilt Drone</h1>
+    <p id="connectStatus" class="lede">Connecting to the screen…</p>
+  </section>
+
+  <section id="readyView" class="pilot-panel" hidden>
+    <h1>Connected</h1>
+    <p class="lede">Hold your phone the way you'll fly (screen up, tilted toward you is fine), then tap Fly.</p>
+    <button id="flyBtn" type="button" class="big">Fly</button>
+    <p id="tiltNote" class="muted" hidden></p>
+  </section>
+
+  <section id="flyView" class="fly" hidden>
+    <div class="fly-top">
+      <div id="flyHud" class="fly-hud">Rings 0 / 12</div>
+      <button id="levelBtn" type="button" class="ghost small">Level</button>
+    </div>
+    <div class="fly-main">
+      <div id="stickPad" class="stick-pad" aria-label="Tilt indicator">
+        <div class="stick-cross"></div>
+        <div id="stickDot" class="stick-dot"></div>
+      </div>
+      <div class="throttle">
+        <button id="upBtn" type="button" class="throttle-btn">▲<span>Up</span></button>
+        <button id="downBtn" type="button" class="throttle-btn">▼<span>Down</span></button>
+      </div>
+    </div>
+    <p id="flyHint" class="muted fly-hint">Tilt to steer. Hold Up to take off.</p>
+  </section>
+
+  <div id="pilotMessage" class="pilot-message" hidden></div>
+
+  <script type="module" src="./src/pilot.ts"></script>
+</body>
+</html>

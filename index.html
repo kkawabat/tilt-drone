@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tilt Drone</title>
+  <meta name="description" content="Fly a drone on this screen by tilting your phone.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🛸</text></svg>">
+  <link rel="stylesheet" href="./src/styles.css">
+</head>
+<body class="display">
+  <canvas id="scene"></canvas>
+
+  <div id="hud" class="hud">
+    <div class="hud-block">
+      <div class="hud-label">Rings</div>
+      <div class="hud-value" id="hudRings">0 / 12</div>
+    </div>
+    <div class="hud-block">
+      <div class="hud-label">Lap</div>
+      <div class="hud-value" id="hudLap">--</div>
+    </div>
+    <div class="hud-block">
+      <div class="hud-label">Best</div>
+      <div class="hud-value" id="hudBest">--</div>
+    </div>
+    <div class="hud-block">
+      <div class="hud-label">Speed</div>
+      <div class="hud-value" id="hudSpeed">0</div>
+    </div>
+    <div class="hud-block">
+      <div class="hud-label">Alt</div>
+      <div class="hud-value" id="hudAlt">0</div>
+    </div>
+  </div>
+
+  <div id="banner" class="banner" hidden></div>
+
+  <div id="pairing" class="pairing">
+    <h1>Tilt Drone</h1>
+    <p class="lede">Scan with your phone to use it as the controller.</p>
+    <div id="qr" class="qr"><span class="muted">Opening a room…</span></div>
+    <div id="roomCode" class="room-code"></div>
+    <p id="pairStatus" class="muted"></p>
+    <details class="help">
+      <summary>How to fly</summary>
+      <ul>
+        <li>Hold the phone flat-ish, screen up, then tap <b>Fly</b> on it.</li>
+        <li>Tilt forward to fly forward, back to brake or reverse.</li>
+        <li>Tilt left or right to turn.</li>
+        <li>Hold <b>Up</b> or <b>Down</b> with your thumb to climb or descend.</li>
+        <li>Fly through the glowing ring, then the next one. 12 rings is a lap.</li>
+      </ul>
+      <p class="muted">No phone? Keyboard works here: W/S forward/back, A/D turn, Space climb, Shift descend.</p>
+    </details>
+    <button id="hidePairing" type="button" class="ghost">Fly with keyboard</button>
+  </div>
+
+  <button id="showPairing" type="button" class="corner-btn" hidden>Connect phone</button>
+
+  <script type="module" src="./src/display.ts"></script>
+</body>
+</html>
