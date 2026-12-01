@@ -1,11 +1,12 @@
 /**
  * The phone. Joins the display's room, turns tilt into stick input and streams
- * it. All flying happens on the display; this page only steers.
+ * it. All flying and shooting happens on the display; this page only steers
+ * and counts trigger taps.
  */
 
 import { EntityHandle, Session, WebRTCNetworkEngine } from 'gamework';
 import { createNetworkConfig, DATA_CHANNEL_CONFIG } from './network';
-import { Hud, MAX_PILOTS, ROLES, STICK_INTERVAL_MS, UNRELIABLE } from './protocol';
+import { Hud, MAX_PILOTS, PLAYER_COLOURS, ROLES, STICK_INTERVAL_MS, UNRELIABLE } from './protocol';
 import { calibrateTilt, enableTilt, tiltReceiving, tiltStick, tiltSupported } from './tilt';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -39,7 +40,12 @@ function deviceIdFor(room: string): string {
 }
 
 let pilot: EntityHandle | null = null;
-let seq = 0;
+// Starts at the clock, not 0, so after a reload this phone's packets still
+// count as newer than the ones the display saw before it.
+let seq = Date.now();
+/** Running total of trigger pulls; see StickInput.shots. */
+let shots = 0;
+let lastKills = 0;
 let throttle = 0;
 let flying = false;
 let usingTouchStick = false;
@@ -70,7 +76,7 @@ async function join(room: string): Promise<void> {
       message(null);
       show('readyView');
     } else if (session.entities.length > 0) {
-      $('connectStatus').textContent = 'Someone else is already flying on that screen.';
+      $('connectStatus').textContent = `That screen is full (${MAX_PILOTS} players). Try again when someone leaves.`;
     }
   });
   session.onPeerFailed(() =>
@@ -103,8 +109,8 @@ async function startFlying(): Promise<void> {
     if (!tiltReceiving()) {
       usingTouchStick = true;
       $('flyHint').textContent = granted || !tiltSupported()
-        ? 'No tilt sensor found. Drag the circle to steer.'
-        : 'Motion access was declined. Drag the circle to steer.';
+        ? 'No tilt sensor found. Drag the circle to steer, tap elsewhere to fire.'
+        : 'Motion access was declined. Drag the circle to steer, tap elsewhere to fire.';
     }
   }, 800);
 }
@@ -116,7 +122,7 @@ function currentStick(): { roll: number; pitch: number } {
 function sendLoop(): void {
   if (flying && pilot) {
     const stick = currentStick();
-    pilot.write('stick:{self}', { roll: stick.roll, pitch: stick.pitch, throttle, seq: ++seq });
+    pilot.write('stick:{self}', { roll: stick.roll, pitch: stick.pitch, throttle, shots, seq: ++seq });
     renderStick(stick);
   }
 }
@@ -128,10 +134,63 @@ function renderStick(stick: { roll: number; pitch: number }): void {
   dot.style.top = `${50 - stick.pitch * 38}%`;
 }
 
+let wasCrashed = false;
 function renderHud(hud: Hud): void {
+  const colour = PLAYER_COLOURS[hud.slot % PLAYER_COLOURS.length];
+  document.body.style.setProperty('--me', colour.hex);
+  $('meName').textContent = colour.name;
   const best = hud.bestLap === null ? '' : ` · Best ${hud.bestLap.toFixed(1)}s`;
-  $('flyHud').textContent = hud.crashed ? 'Crashed! Respawning…' : `Rings ${hud.rings} / ${hud.totalRings}${best}`;
-  if (hud.crashed) navigator.vibrate?.(200);
+  const hits = hud.kills ? ` · Hits ${hud.kills}` : '';
+  $('flyHud').textContent = hud.downedBy
+    ? `Shot down by ${hud.downedBy}!`
+    : hud.crashed ? 'Crashed! Respawning…' : `Rings ${hud.rings} / ${hud.totalRings}${best}${hits}`;
+  if (hud.crashed && !wasCrashed) navigator.vibrate?.(hud.downedBy ? [80, 60, 220] : 200);
+  if (hud.kills > lastKills) navigator.vibrate?.([30, 40, 30]);
+  wasCrashed = hud.crashed;
+  lastKills = hud.kills;
+}
+
+// --- trigger -----------------------------------------------------------------
+
+const FIRE_REPEAT_MS = 160;
+const firePointers = new Set<number>();
+let fireTimer: number | null = null;
+
+function pull(): void {
+  shots++;
+  const flashEl = $('fireFlash');
+  flashEl.classList.remove('on');
+  void flashEl.offsetWidth; // restart the animation
+  flashEl.classList.add('on');
+  navigator.vibrate?.(12);
+}
+
+/**
+ * Tap anywhere on the flying screen to fire; hold to keep firing. The Up and
+ * Down buttons and the Level button keep their own jobs, and so does the stick
+ * circle when it is being dragged to steer (no tilt sensor).
+ */
+function wireTrigger(): void {
+  const zone = $('flyView');
+  const stop = (e: PointerEvent): void => {
+    firePointers.delete(e.pointerId);
+    if (firePointers.size === 0 && fireTimer !== null) {
+      clearInterval(fireTimer);
+      fireTimer = null;
+    }
+  };
+  zone.addEventListener('pointerdown', (e) => {
+    const target = e.target as HTMLElement;
+    if (target.closest('button')) return;
+    if (usingTouchStick && target.closest('#stickPad')) return;
+    e.preventDefault();
+    firePointers.add(e.pointerId);
+    pull();
+    if (fireTimer === null) fireTimer = window.setInterval(pull, FIRE_REPEAT_MS);
+  });
+  zone.addEventListener('pointerup', stop);
+  zone.addEventListener('pointercancel', stop);
+  zone.addEventListener('contextmenu', (e) => e.preventDefault());
 }
 
 let wakeLock: { release: () => Promise<void> } | null = null;
@@ -207,6 +266,7 @@ function main(): void {
   holdButton('upBtn', 1);
   holdButton('downBtn', -1);
   wireTouchStick();
+  wireTrigger();
   $('flyBtn').addEventListener('click', () => void startFlying());
   $('levelBtn').addEventListener('click', () => {
     calibrateTilt();

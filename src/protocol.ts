@@ -8,9 +8,8 @@
  *   sky     reads stick:*, writes hud:*.        One entity, on the display.
  *   pilot   reads hud:{self}, writes stick:{self}. One per phone.
  *
- * Multiplayer is the same wiring with a bigger `MAX_PILOTS`: the display
- * already keeps one drone per pilot entity. What is missing for that is camera
- * work (split screen or one display per player), not networking.
+ * Multiplayer is shared-screen: up to `MAX_PILOTS` phones join one display,
+ * which keeps a drone per pilot entity and splits its screen between them.
  */
 
 import { Role } from 'gamework';
@@ -29,8 +28,16 @@ export const PILOT_ROLE: Role = {
 
 export const ROLES = [SKY_ROLE, PILOT_ROLE];
 
-/** Raise this (and give the display a camera per drone) for local multiplayer. */
-export const MAX_PILOTS = 1;
+/** Phones that can fly on one screen at once. The display splits into this many views at most. */
+export const MAX_PILOTS = 4;
+
+/** One colour per player slot, in join order. Shared by the drone model, the display HUD and the phone. */
+export const PLAYER_COLOURS = [
+  { name: 'White', hex: '#e8eef5' },
+  { name: 'Orange', hex: '#ffb547' },
+  { name: 'Pink', hex: '#ff7aa2' },
+  { name: 'Blue', hex: '#7aa8ff' },
+];
 
 /**
  * Stick input is an absolute value written ~30 times a second, so a lost write
@@ -47,6 +54,12 @@ export interface StickInput {
   pitch: number;
   /** Positive = climb, negative = descend, 0 = hold altitude. */
   throttle: number;
+  /**
+   * Total shots this phone has asked for, ever. A running count rather than a
+   * "fire" flag so a lost packet loses no shots: the next packet carries the
+   * new total and the display fires the difference.
+   */
+  shots: number;
   /** Per-phone counter. The channel is unordered, so stale packets are dropped by seq. */
   seq: number;
 }
@@ -58,6 +71,12 @@ export interface Hud {
   crashed: boolean;
   /** Seconds, or null before the first lap is finished. */
   bestLap: number | null;
+  /** This player's slot in PLAYER_COLOURS. */
+  slot: number;
+  /** Drones this player has shot down. */
+  kills: number;
+  /** Colour name of whoever shot this drone down, while it is down from a hit. */
+  downedBy: string | null;
 }
 
 export const STICK_INTERVAL_MS = 33;
@@ -65,4 +84,4 @@ export const STICK_INTERVAL_MS = 33;
 /** No stick for this long and the display treats the phone as let go: hover. */
 export const STICK_TIMEOUT_MS = 1000;
 
-export const neutralStick = (): StickInput => ({ roll: 0, pitch: 0, throttle: 0, seq: 0 });
+export const neutralStick = (): StickInput => ({ roll: 0, pitch: 0, throttle: 0, shots: 0, seq: 0 });

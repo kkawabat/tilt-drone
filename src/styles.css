@@ -39,20 +39,30 @@ button.big { font-size: 1.4rem; padding: 0.9em 2.6em; }
 
 body.display #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 
+.views { position: fixed; inset: 0; pointer-events: none; }
+.view {
+  position: absolute;
+  /* A thin dark seam between split-screen views. */
+  box-shadow: inset 0 0 0 1.5px rgba(13, 20, 32, 0.9);
+}
 .hud {
-  position: fixed; top: 16px; left: 16px;
-  display: flex; gap: 10px; flex-wrap: wrap;
-  pointer-events: none;
+  position: absolute; top: 12px; left: 12px; right: 12px;
+  display: flex; gap: 8px; flex-wrap: wrap;
 }
 .hud-block {
   background: var(--panel);
   border-radius: 10px;
-  padding: 6px 12px;
-  min-width: 74px;
+  padding: 5px 10px;
+  min-width: 64px;
 }
-.hud-label { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
-.hud-value { font-size: 1.25rem; font-variant-numeric: tabular-nums; font-weight: 600; }
+.hud-player { display: flex; align-items: center; gap: 8px; font-weight: 700; }
+.hud-swatch { width: 14px; height: 14px; border-radius: 50%; flex: none; }
+.hud-label { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+.hud-value { font-size: 1.15rem; font-variant-numeric: tabular-nums; font-weight: 600; }
+.views.compact .hud-value { font-size: 1rem; }
+.views.compact .hud-extra { display: none; }
 
+.view .banner { position: absolute; top: 30%; }
 .banner {
   position: fixed; top: 22%; left: 50%; transform: translateX(-50%);
   background: var(--panel); padding: 0.6em 1.4em; border-radius: var(--radius);
@@ -83,6 +93,16 @@ body.display #scene { position: fixed; inset: 0; width: 100%; height: 100%; disp
 
 .corner-btn { position: fixed; right: 16px; top: 16px; }
 
+.join-card {
+  position: fixed; right: 12px; bottom: 12px;
+  display: flex; align-items: center; gap: 12px;
+  background: var(--panel); border-radius: 14px; padding: 10px 14px 10px 10px;
+}
+.join-qr { width: 92px; height: 92px; background: #fff; border-radius: 8px; display: grid; place-items: center; }
+.join-qr canvas { display: block; }
+.join-title { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+.join-code { font-size: 1.4rem; font-weight: 700; letter-spacing: 0.18em; font-variant-numeric: tabular-nums; }
+
 /* --- phone controller --------------------------------------------------- */
 
 body.pilot {
@@ -110,7 +130,16 @@ body.pilot {
   padding: max(12px, env(safe-area-inset-top)) 16px max(12px, env(safe-area-inset-bottom));
 }
 .fly-top { display: flex; justify-content: space-between; align-items: center; }
-.fly-hud { font-weight: 600; font-variant-numeric: tabular-nums; }
+.fly-hud { font-weight: 600; font-variant-numeric: tabular-nums; flex: 1; text-align: center; padding: 0 8px; }
+.fly-me { display: flex; align-items: center; gap: 6px; font-weight: 700; }
+.me-swatch { width: 14px; height: 14px; border-radius: 50%; background: var(--me, var(--accent-2)); }
+.fly { position: relative; border-top: 4px solid var(--me, transparent); }
+.fire-flash {
+  position: absolute; inset: 0; pointer-events: none; opacity: 0;
+  background: radial-gradient(circle at 50% 55%, rgba(255, 245, 210, 0.22), transparent 60%);
+}
+.fire-flash.on { animation: fire-flash 160ms ease-out; }
+@keyframes fire-flash { from { opacity: 1; } to { opacity: 0; } }
 .fly-main {
   flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 16px;
 }

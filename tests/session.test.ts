@@ -80,15 +80,48 @@ describe('display ↔ phone session', () => {
     expect(net.deliveriesFor(`hud:${me.id}`)).toEqual(['reliable']);
   });
 
-  it('turns away a second phone while MAX_PILOTS is 1', async () => {
+  async function addPhone(net: FakeNet, name: string) {
+    const t = new FakeTransport(net, name);
+    const phone = new Session(t, opts(name, 'pilot'));
+    await phone.initialize();
+    await phone.join('ROOM01');
+    t.fireConnected('display');
+    net.transports.get('display')!.fireConnected(name);
+    return phone;
+  }
+
+  it('seats up to MAX_PILOTS phones, each with its own colour, and turns the next away', async () => {
     const { net, sky } = await pair();
-    const t2 = new FakeTransport(net, 'phone2');
-    const phone2 = new Session(t2, opts('phone2', 'pilot'));
-    await phone2.initialize();
-    await phone2.join('ROOM01');
-    t2.fireConnected('display');
-    net.transports.get('display')!.fireConnected('phone2');
-    expect(phone2.localEntityOfRole('pilot')).toBeNull();
-    expect(sky.pilotIds.length).toBe(1);
+    expect(MAX_PILOTS).toBe(4);
+    for (let i = 2; i <= MAX_PILOTS; i++) await addPhone(net, `phone${i}`);
+    expect(sky.pilotIds.length).toBe(MAX_PILOTS);
+    expect(new Set(sky.pilotIds.map((id) => sky.slotOf(id))).size).toBe(MAX_PILOTS);
+    const extra = await addPhone(net, 'phone5');
+    expect(extra.localEntityOfRole('pilot')).toBeNull();
+    expect(sky.pilotIds.length).toBe(MAX_PILOTS);
+  });
+
+  it('fires from a phone tap and shoots another phone down', async () => {
+    const { net, sky, phone } = await pair();
+    const phone2 = await addPhone(net, 'phone2');
+    const a = phone.actAs(phone.localEntityOfRole('pilot')!.entityId);
+    const b = phone2.actAs(phone2.localEntityOfRole('pilot')!.entityId);
+    const huds: Hud[] = [];
+    b.on('hud:{self}', (p) => huds.push(p as Hud));
+
+    // Put both in the air, B straight ahead of A.
+    const da = sky.drones.get(a.id)!;
+    const db = sky.drones.get(b.id)!;
+    Object.assign(da, { x: 0, y: 20, z: 0, yaw: 0, grounded: false });
+    Object.assign(db, { x: 0, y: 20, z: -30, yaw: 0, grounded: false });
+
+    a.write('stick:{self}', { roll: 0, pitch: 0, throttle: 0, shots: 0, seq: 1 });
+    sky.step(1 / 60);
+    a.write('stick:{self}', { roll: 0, pitch: 0, throttle: 0, shots: 1, seq: 2 });
+    for (let i = 0; i < 40; i++) sky.step(1 / 60);
+
+    expect(sky.kills.get(a.id)).toBe(1);
+    expect(db.crashTimer).toBeGreaterThan(0);
+    expect(huds[huds.length - 1]).toMatchObject({ crashed: true, downedBy: sky.colourOf(a.id).name });
   });
 });
